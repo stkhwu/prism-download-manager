@@ -1,0 +1,119 @@
+{
+  "language": {
+    "message": "en"
+  },
+  "description": {
+    "message": "Download files with Prism and follow them from Safari."
+  },
+  "title": {
+    "message": "Prism downloads"
+  },
+  "menu": {
+    "message": "Download with Prism"
+  },
+  "noReply": {
+    "message": "Couldn’t reach Prism. Open it and try again."
+  },
+  "declined": {
+    "message": "Prism declined this link."
+  },
+  "badLink": {
+    "message": "Use a direct HTTP or HTTPS link without a username or password."
+  },
+  "staysInSafari": {
+    "message": "Continue in Safari."
+  },
+  "heading": {
+    "message": "Downloads"
+  },
+  "checking": {
+    "message": "Connecting to Prism…"
+  },
+  "openPrism": {
+    "message": "Open Prism"
+  },
+  "openingPrism": {
+    "message": "Opening Prism…"
+  },
+  "empty": {
+    "message": "No downloads yet."
+  },
+  "thisPage": {
+    "message": "On this page"
+  },
+  "pasteLink": {
+    "message": "Download a link…"
+  },
+  "linkLabel": {
+    "message": "Direct link to the file"
+  },
+  "linkHint": {
+    "message": "Paste a direct file link"
+  },
+  "download": {
+    "message": "Download"
+  },
+  "captureLabel": {
+    "message": "Capture file links"
+  },
+  "captureHint": {
+    "message": "Clicks on archives and installers download with Prism. Hold Option to use Safari."
+  },
+  "readError": {
+    "message": "Safari couldn’t read the capture setting."
+  },
+  "saveError": {
+    "message": "Safari couldn’t save the capture setting."
+  },
+  "amount": {
+    "message": "$1 of $2"
+  },
+  "connecting": {
+    "message": "Connecting…"
+  },
+  "retrying": {
+    "message": "Retrying…"
+  },
+  "finishing": {
+    "message": "Finishing…"
+  },
+  "queued": {
+    "message": "Queued"
+  },
+  "done": {
+    "message": "Complete"
+  },
+  "failed": {
+    "message": "Failed"
+  },
+  "failedWhy": {
+    "message": "Failed: $1"
+  },
+  "paused": {
+    "message": "Paused"
+  },
+  "reveal": {
+    "message": "Show in Finder"
+  },
+  "pause": {
+    "message": "Pause"
+  },
+  "resume": {
+    "message": "Resume"
+  },
+  "retry": {
+    "message": "Retry"
+  },
+  "remove": {
+    "message": "Remove from list"
+  },
+  "cancel": {
+    "message": "Cancel"
+  },
+  "downloadFrom": {
+    "message": "Download from $1"
+  },
+  "downloadFile": {
+    "message": "Download $1"
+  }
+}

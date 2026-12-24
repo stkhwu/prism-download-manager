@@ -11,14 +11,26 @@
     if (!changed) enabled = value.capture === true;
   }).catch(() => { /* Disabled by default if storage is unavailable. */ });
 
+  // The popup asks which files this page links to.
+  browser.runtime.onMessage.addListener(message => {
+    if (message?.action !== "links") return;
+    const files = new Set();
+    for (const link of document.querySelectorAll("a[href]")) {
+      const url = PrismLink.parse(link.href);
+      if (url && PrismLink.isFile(url, link.hasAttribute("download"), location.origin)) files.add(url.href);
+    }
+    return Promise.resolve([...files].slice(0, 20));
+  });
+
   window.addEventListener("click", async event => {
     if (!enabled || !event.isTrusted || !event.cancelable || event.defaultPrevented ||
         event.button !== 0 || event.altKey || event.metaKey || event.shiftKey || event.ctrlKey) return;
     const link = event.composedPath().find(node => node instanceof HTMLAnchorElement);
     if (!link || !link.getAttribute("href") || link.isContentEditable) return;
-    // A popup or named tab can't reliably be recreated after a native round trip.
-    const target = link.target || document.querySelector("base[target]")?.target;
-    if (target && target.toLowerCase() !== "_self") return;
+    // A new tab can't be opened from here after a native round trip, so the background
+    // page opens it if Prism declines. Named tabs and frames stay with Safari.
+    const target = (link.target || document.querySelector("base[target]")?.target || "_self").toLowerCase();
+    if (target !== "_self" && target !== "_blank") return;
     const href = link.href;
     const url = PrismLink.parse(href);
     const download = link.hasAttribute("download");
@@ -39,7 +51,7 @@
     let timer;
     try {
       const reply = await Promise.race([
-        browser.runtime.sendMessage({action: "capture", url: url.href, download, deadline}),
+        browser.runtime.sendMessage({action: "capture", url: url.href, download, deadline, newTab: target === "_blank"}),
         new Promise(resolve => { timer = setTimeout(() => resolve(null), 13000); })
       ]);
       if (reply?.ok === true) return;

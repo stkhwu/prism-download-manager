@@ -10,29 +10,27 @@
   <script src="popup.js" defer></script>
 </head>
 <body>
-  <header>
-    <img src="icons/icon-128.png" width="40" height="40" alt="">
-    <div>
-      <h1>Prism for Safari</h1>
-      <p id="status" role="status">Checking Prism…</p>
-    </div>
-  </header>
-  <form novalidate>
-    <label for="url">Download URL</label>
-    <input id="url" type="url" placeholder="Paste a direct file link" autocomplete="off" spellcheck="false" autocapitalize="off" required>
-    <button type="submit">
-      <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" aria-hidden="true">
-        <path d="M8 1v9m-4-4 4 4 4-4M2 10v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-2"/>
-      </svg>
-      <span>Download with Prism</span>
-    </button>
+  <h1 data-text="heading">Downloads</h1>
+  <p id="notice" role="status" data-text="checking">Connecting to Prism…</p>
+  <button id="launch" type="button" hidden data-text="openPrism">Open Prism</button>
+  <ul id="list"></ul>
+  <div id="page" hidden>
+    <h2 data-text="thisPage">On this page</h2>
+    <ul id="links"></ul>
+  </div>
+  <details>
+    <summary data-text="pasteLink">Download a link…</summary>
+    <form novalidate>
+      <input id="url" type="url" aria-label="Direct link to the file" placeholder="Paste a direct file link" autocomplete="off" spellcheck="false" autocapitalize="off" required>
+      <button id="send" type="submit" data-text="download">Download</button>
+    </form>
     <p id="result" role="status" hidden></p>
-  </form>
+  </details>
   <section>
-    <label for="capture">Capture file links
+    <label for="capture"><span data-text="captureLabel">Capture file links</span>
       <input id="capture" type="checkbox" role="switch" aria-describedby="explain" disabled>
     </label>
-    <p id="explain">Send clicks on archives, installers and download links to Prism on allowed sites. Hold Option to use Safari.</p>
+    <p id="explain" data-text="captureHint">Clicks on archives and installers download with Prism. Hold Option to use Safari.</p>
   </section>
 </body>
 </html>

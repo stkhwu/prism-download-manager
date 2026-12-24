@@ -1,0 +1,119 @@
+{
+  "language": {
+    "message": "es"
+  },
+  "description": {
+    "message": "Baja archivos con Prism y muestra su avance en Safari."
+  },
+  "title": {
+    "message": "Descargas de Prism"
+  },
+  "menu": {
+    "message": "Descargar con Prism"
+  },
+  "noReply": {
+    "message": "No hubo respuesta de Prism. Ábrelo e inténtalo de nuevo."
+  },
+  "declined": {
+    "message": "Prism no pudo con este enlace."
+  },
+  "badLink": {
+    "message": "Usa un enlace directo HTTP o HTTPS, sin usuario ni contraseña."
+  },
+  "staysInSafari": {
+    "message": "Sigue en Safari."
+  },
+  "heading": {
+    "message": "Descargas"
+  },
+  "checking": {
+    "message": "Conectando con Prism…"
+  },
+  "openPrism": {
+    "message": "Abrir Prism"
+  },
+  "openingPrism": {
+    "message": "Abriendo Prism…"
+  },
+  "empty": {
+    "message": "Aún no hay descargas."
+  },
+  "thisPage": {
+    "message": "En esta página"
+  },
+  "pasteLink": {
+    "message": "Descargar un enlace…"
+  },
+  "linkLabel": {
+    "message": "Enlace directo del archivo"
+  },
+  "linkHint": {
+    "message": "Pega el enlace directo del archivo"
+  },
+  "download": {
+    "message": "Descargar"
+  },
+  "captureLabel": {
+    "message": "Capturar enlaces de archivos"
+  },
+  "captureHint": {
+    "message": "Los clics en comprimidos e instaladores se bajan con Prism. Con la tecla Opción, se bajan con Safari."
+  },
+  "readError": {
+    "message": "Safari no pudo leer el ajuste de captura."
+  },
+  "saveError": {
+    "message": "Safari no pudo guardar el ajuste de captura."
+  },
+  "amount": {
+    "message": "$1 de $2"
+  },
+  "connecting": {
+    "message": "Conectando…"
+  },
+  "retrying": {
+    "message": "Reintentando…"
+  },
+  "finishing": {
+    "message": "Terminando…"
+  },
+  "queued": {
+    "message": "En espera"
+  },
+  "done": {
+    "message": "Completa"
+  },
+  "failed": {
+    "message": "Falló"
+  },
+  "failedWhy": {
+    "message": "Falló: $1"
+  },
+  "paused": {
+    "message": "En pausa"
+  },
+  "reveal": {
+    "message": "Mostrar en Finder"
+  },
+  "pause": {
+    "message": "Pausar"
+  },
+  "resume": {
+    "message": "Reanudar"
+  },
+  "retry": {
+    "message": "Reintentar"
+  },
+  "remove": {
+    "message": "Quitar de la lista"
+  },
+  "cancel": {
+    "message": "Cancelar"
+  },
+  "downloadFrom": {
+    "message": "Descargar de $1"
+  },
+  "downloadFile": {
+    "message": "Descargar $1"
+  }
+}

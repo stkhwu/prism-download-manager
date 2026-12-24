@@ -211,12 +211,60 @@ struct BridgeTests {
         }
     }
 
+    private static func testDownloads() {
+        let secret: Object = [
+            "id": "a1-B2", "fileName": "x.rar", "status": "completed", "percent": 100.0, "size": 9,
+            "speed": NSNull(), "url": "https://files.example/x.rar?token=secret", "path": "/Users/x/Downloads/x.rar"
+        ]
+        func attempt(_ message: Object, ping: Object = connected, reply: Object = [:], error: BridgeError? = nil,
+                     shows: Bool = true) -> (ResultMessage, [[String]], [String], Int) {
+            var commands = [[String]](), shown = [String](), launches = 0
+            let bridge = SafariBridge(request: { _ in ping }, command: {
+                commands.append($0)
+                if let error { throw error }
+                return reply
+            }, launch: { launches += 1 }, show: { shown.append("\($1 ? "open" : "reveal") \($0.path)"); return shows })
+            return (bridge.handle(message), commands, shown, launches)
+        }
+        let list = attempt(["action": "list"], reply: ["total": 1, "downloads": [secret]])
+        let rows = list.0.dictionary["downloads"] as? [Object] ?? []
+        check(list.0.ok && list.1 == [["list", "--limit", "20"]] && rows.count == 1, "list recent downloads")
+        check(Set((rows.first ?? [:]).keys) == ["id", "fileName", "status", "percent", "size"],
+              "address, folder and nulls never reach the browser")
+        for action in ["list", "pause", "remove", "reveal"] {
+            let closed = attempt(["action": action, "id": "a1"], ping: offline)
+            check(!closed.0.ok && closed.0.dictionary["state"] as? String == "closed" && closed.1.isEmpty && closed.3 == 0,
+                  "\(action) neither runs nor launches a closed Prism")
+        }
+        let off = attempt(["action": "list"], error: .disabled)
+        check(!off.0.ok && off.0.dictionary["state"] as? String == "disabled", "say the permission is off")
+        check(!attempt(["action": "list"], reply: ["downloads": "?"]).0.ok, "malformed list")
+        for action in ["pause", "resume", "remove"] {
+            let sent = attempt(["action": action, "id": "a1-B2"])
+            check(sent.0.ok && sent.1 == [[action, "a1-B2"]], "\(action) one download")
+        }
+        for id: Any in ["--all", "", "a b", "../x", 7, NSNull(), String(repeating: "a", count: 65)] {
+            let bad = attempt(["action": "pause", "id": id])
+            check(!bad.0.ok && bad.1.isEmpty, "reject id \(id)")
+        }
+        let reveal = attempt(["action": "reveal", "id": "a1", "path": "/etc/passwd"], reply: ["download": secret])
+        check(reveal.0.ok && reveal.2 == ["reveal /Users/x/Downloads/x.rar"], "reveal Prism's path, not the browser's")
+        let open = attempt(["action": "openFile", "id": "a1"], reply: ["download": secret])
+        check(open.0.ok && open.2 == ["open /Users/x/Downloads/x.rar"], "open a finished file")
+        let early = attempt(["action": "openFile", "id": "a1"], reply: ["download": secret.replacing(["status": "downloading"])])
+        check(!early.0.ok && early.2.isEmpty, "never open a partial file")
+        check(!attempt(["action": "reveal", "id": "a1"], reply: ["download": secret], shows: false).0.ok, "missing file")
+        let start = attempt(["action": "launch"])
+        check(start.0.ok && start.3 == 1 && start.1.isEmpty, "launch only when asked")
+    }
+
     static func main() throws {
         try testFraming()
         testFiltering()
         testManual()
         testCapture()
         testResponses()
+        testDownloads()
         print("Native bridge: \(total - failed)/\(total) checks passed")
         if failed > 0 { exit(1) }
     }

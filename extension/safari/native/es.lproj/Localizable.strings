@@ -1,0 +1,14 @@
+"Prism is closed." = "Prism está cerrado.";
+"That download is no longer in the list." = "Esa descarga ya no está en la lista.";
+"The download hasn’t finished yet." = "La descarga todavía no termina.";
+"Couldn’t open the file. It may have been moved or deleted." = "No se pudo abrir. Puede que hayas movido o borrado el archivo.";
+"Open Prism to connect." = "Abre Prism para conectar.";
+"Choose a direct HTTP or HTTPS link without a username or password." = "Usa un enlace directo HTTP o HTTPS, sin usuario ni contraseña.";
+"This link stays in Safari." = "Este enlace queda en Safari.";
+"Sent to Prism" = "Enviado a Prism";
+"Prism declined this link. Use the one of the download button, or download it in Safari." = "Prism no pudo con este enlace. Usa el del botón de descarga o bájalo con Safari.";
+"The Prism helper is missing. Reinstall Prism with Safari support." = "Falta una pieza de Prism. Hay que reinstalarlo con la extensión.";
+"In Prism, open Settings, MCP & CLI, and turn on \"Let AI agents and scripts use Prism\"." = "En Prism, abre Ajustes, MCP y CLI, y enciende \"Permitir que agentes de IA y scripts usen Prism\".";
+"The request expired. Try again." = "Prism tardó demasiado. Inténtalo de nuevo.";
+"Couldn’t reach Prism. Open Prism and try again." = "No hubo respuesta de Prism. Ábrelo e inténtalo de nuevo.";
+"Prism %@ connected" = "Prism %@ conectado";
