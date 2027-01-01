@@ -1,34 +1,50 @@
 # Prism Safari Updater
 
-This optional Mac app adds a locally built Safari extension to the latest stock Prism release. Open it when you want to check for an update. It has no background service.
+This optional Apple silicon helper builds the latest stable Prism source with **Prism for Safari** and the **Safari controls in Settings → Browser integration**. Run it when you want to update. It installs no background service.
 
-**Choose which Prism build you want.** The updater keeps the Safari toolbar button, context menu and optional link capture. It replaces the desktop app with the stock build, so the custom Safari controls in Prism settings disappear. To keep those controls and other desktop changes, use [the full source build](../build-app.sh) instead.
+## Using the helper
 
-## Build locally
+Keep Prism in `/Applications/Prism.app`. Finish active downloads, open **Prism Safari Updater** and choose the action it offers.
 
-Use an Apple silicon Mac running macOS 14 or newer with Xcode 16 or later, the command line tools and a valid Apple Development signing identity. Keep a trusted, unmodified Apple silicon copy of Prism.app available as input. The script works on a separate copy. It rejects an app with the Safari extension already embedded.
+| Button | When it appears | What it does |
+| --- | --- | --- |
+| **Update** | A newer stable release is available | Builds the new version with both Safari features |
+| **Restore Safari** | The current release is missing either feature | Rebuilds that release with both features |
+| **Rebuild** | Both features are present on the latest release | Optionally recreates the same version from source |
 
-Run from the repository root, replacing the input path with your stock copy.
+Use **Update** in this helper for future releases. Prism’s built-in **Restart & update** installs the official binary, which can remove both custom features. If you used it, open the helper and choose **Restore Safari**. The helper never downgrades a newer installation.
+
+Allow several minutes for compilation. The helper leaves Prism running during the build, tests the replacement, backs up the existing app, asks it to quit normally, exchanges the two app bundles and opens Prism. macOS may ask for Keychain or App Management approval.
+
+Check **Prism → Settings → Browser integration → Safari**. The **Safari Settings** button opens the extension pane. If needed, enable Prism for Safari, grant access to the desired sites and turn on **Capture file links** in the toolbar popup. See [what gets captured](../README.md#what-gets-captured).
+
+## Build the helper once
+
+Use an Apple silicon Mac with macOS 14 or newer, Xcode and its command line tools, a valid Apple Development identity, a recent [GitHub CLI](https://cli.github.com/) at `/opt/homebrew/bin/gh` or `/usr/local/bin/gh`, and at least 8 GB of free space. GitHub CLI verifies the public release without signing in. Use a full Git checkout so the build can read the two pinned revisions.
 
 ```sh
-extension/safari/updater/build.sh "/path/to/stock/Prism.app"
+git clone --single-branch --branch feat/macos-safari-updater https://github.com/stkhwu/prism-download-manager.git
+cd prism-download-manager
+extension/safari/updater/build.sh
 ```
 
-An optional second argument names a new output directory. If you have multiple development certificates, set `APPLE_SIGNING_IDENTITY` to the name or fingerprint of the one used for the Safari extension. The default is `Apple Development`. Ad hoc signing is unsupported.
+Move the resulting **Prism Safari Updater.app** from the printed path into your Applications folder. An optional argument to `build.sh` chooses a new output directory. If you have several certificates, set `APPLE_SIGNING_IDENTITY` to the name or fingerprint of the certificate used for the existing extension. Keep the locally signed helper private. Other users should build their own copy. Rebuild the helper when you renew your certificate or update the Safari changes.
 
-The script uses [the Safari build script](../build.sh), compresses the resulting extension and signs the updater with your development identity. It prints the path to **Prism Safari Updater.app**. Move that app to Applications for future use. Keep the signed binary local. It contains your development signature. Rebuild it when the extension changes or you renew your signing certificate.
+## How it works
 
-## Update or repair
+1. Read [the official feed](https://github.com/FortoGraphy/prism-download-manager/releases/latest/download/latest.json) and verify the publisher-signed version comment using Prism’s pinned updater key. Before checking out source, [verify the GitHub attestation](https://cli.github.com/manual/gh_attestation_verify) for the original manifest against Prism’s release workflow, repository ID, tag and exact commit.
+2. Apply the Safari changes sealed into the signed helper. [overlay.py](overlay.py) compares the original 1.4.6 tree with the Safari feature commit. It merges compatible edits into later versions and adds the translations and lockfile entry separately. Conflicts stop the update. No moving fork branch is downloaded at update time.
+3. Fetch checksum-pinned Node and Rust tools into `~/Library/Caches/local.prism.SafariUpdater/` on first use. The cache also holds npm and Cargo downloads. Removing this cache while the helper is closed causes a fresh download next time. No system-wide tool installation or shell changes are needed.
+4. Build the native browser host and desktop app. Run the Safari panel tests, match the compiled UI assets to the executable, build the extension and sign the components with the helper’s local identity. Test the native bridge and browser scripts, and load the extension in WebKit on macOS 15.4 or newer. Verify the app, native host, extension, signing team, version and settings commands before installation.
 
-1. Keep Prism in `/Applications/Prism.app`. Finish active downloads and open **Prism Safari Updater**. It needs a network connection and access to your development identity in Keychain.
-2. Choose **Update** to install a newer release. Prism’s own **Restart & update** replaces the entire bundle and removes the extension. If that happened and Prism already matches the latest release, choose **Restore Safari** in the helper. It never downgrades Prism.
-3. The helper prepares and verifies the replacement, saves the previous app in a ZIP, asks Prism to quit, swaps the two copies and opens Prism. macOS may request App Management permission.
-4. Check **Safari → Settings → Extensions → Prism for Safari**. Allow access to a test site and right-click a direct ZIP link. Choose **Download with Prism** and cancel the dialog. For automatic handoff, enable **Capture file links** in the toolbar popup and reload the page. See [Safari limitations](../README.md#what-gets-captured).
+Building runs release and dependency code under your user account. Only proceed if you trust the upstream project and this helper. A future change to the release workflow, source layout, signing key, dependencies or build tools may require an updated helper. It stops if verification, merging, compilation or testing fails. There is no fallback to stock Prism.
 
-## Verification and recovery
+## Recovery and tests
 
-The updater reads [Prism’s release feed](https://github.com/FortoGraphy/prism-download-manager/releases/latest/download/latest.json). Before unpacking the Apple silicon archive it verifies the publisher signature and signed version using the public key from [Prism’s updater configuration](../../../app/src-tauri/tauri.conf.json). No release is bundled. Changes to that key, the release format, entitlements or native messaging protocol may require a new build.
+**Show Log** reveals the latest build log at `~/Library/Logs/Prism Safari Updater/Build.log`. It can contain local paths. Review it before sharing. **Show Backup** reveals the previous app in `~/Library/Application Support/Prism Safari Updater/Backups/`. A failed post-install check triggers an automatic swap back. To restore manually, quit Prism and the helper, extract a known working ZIP, and replace `/Applications/Prism.app`. Backups contain only the app. A backup made during repair may lack Safari support.
 
-The helper checks its own signature on disk to verify the embedded extension ZIP and entitlements. It uses the certificate that signed the running helper to sign the updated browser host, extension and app. It checks the signing team against the existing extension, when present. If the final installation check fails, it attempts to swap back the old app.
+Run the offline merge tests from a full checkout. They reproduce the Safari version, simulate a compatible later release and check that conflicts leave the source untouched.
 
-**Show Backup** reveals the previous app archive in `~/Library/Application Support/Prism Safari Updater/Backups/`. To restore manually, quit Prism and the updater, extract a known working backup and replace `/Applications/Prism.app`. Backups contain the app only. An archive made before a repair may contain stock Prism without the extension.
+```sh
+/usr/bin/python3 -I -S extension/safari/updater/test_overlay.py -v
+```

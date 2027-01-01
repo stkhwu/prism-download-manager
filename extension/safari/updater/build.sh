@@ -1,8 +1,8 @@
 #!/bin/bash
 # Build locally, without replacing Prism or installing the updater.
 set -euo pipefail
-if [[ $# -lt 1 || $# -gt 2 ]]; then
-    echo 'Usage: extension/safari/updater/build.sh path/to/stock/Prism.app [new-output-directory]' >&2
+if [[ $# -gt 1 ]]; then
+    echo 'Usage: extension/safari/updater/build.sh [new-output-directory]' >&2
     exit 2
 fi
 src="$(cd "$(dirname "$0")" && pwd)"
@@ -12,26 +12,21 @@ if [[ "$APPLE_SIGNING_IDENTITY" == "-" ]]; then
     echo 'Choose an Apple Development signing identity in Xcode.' >&2
     exit 1
 fi
-if [[ "$(uname -m)" != arm64 ]] || ! xcrun lipo "$1/Contents/MacOS/prism" -verify_arch arm64; then
-    echo 'The updater requires a native Apple silicon shell and an arm64 Prism app.' >&2
+if [[ "$(uname -m)" != arm64 ]]; then
+    echo 'The updater requires a native Apple silicon shell.' >&2
+    exit 1
+fi
+if [[ ! -x /opt/homebrew/bin/gh && ! -x /usr/local/bin/gh ]]; then
+    echo 'Install GitHub CLI to verify Prism releases. No login is needed.' >&2
     exit 1
 fi
 scratch="$(mktemp -d /private/tmp/PrismSafariBuild.XXXXXXXX)"
 trap 'rm -rf "$scratch"' EXIT
-"$src/../build.sh" "$1" "$scratch/local" > /dev/null
-ext="$scratch/local/Prism.app/Contents/PlugIns/PrismSafari.appex"
-codesign --verify --strict --deep -R '=anchor apple generic' "$ext"
-if ! codesign --display --verbose=2 "$ext" 2>&1 | grep '^Authority=Apple Development: ' > /dev/null; then
-    echo 'Use a local Apple Development signing identity.' >&2
-    exit 1
-fi
-
 app="$scratch/Prism Safari Updater.app"
 res="$app/Contents/Resources"
 mkdir -p "$app/Contents/MacOS" "$res"
-ditto -c -k --keepParent --norsrc --noextattr "$ext" "$res/PrismSafari.zip"
-cp -X "$src/../native/Safari.entitlements" "$res/Safari.entitlements"
-cp -X "$root/packaging/macos/entitlements.plist" "$res/Prism.entitlements"
+/usr/bin/python3 -I -S "$src/overlay.py" prepare "$root" "$res"
+cp -X "$src"/{overlay,rebuild,toolchain,verify_source}.py "$res/"
 cp -X "$src/Info.plist" "$app/Contents/Info.plist"
 xcrun swift -module-cache-path "$scratch/modules" "$src/Icon.swift" "$scratch/Updater.iconset"
 iconutil -c icns -o "$res/Updater.icns" "$scratch/Updater.iconset"
@@ -41,8 +36,13 @@ xcrun swiftc -swift-version 5 -O -target arm64-apple-macos14.0 -parse-as-library
 codesign --force --sign "$APPLE_SIGNING_IDENTITY" --options runtime --timestamp=none "$app"
 codesign --verify --strict --deep -R '=anchor apple generic' "$app"
 
-if [[ $# == 2 ]]; then
-    out="$2"
+if ! codesign --display --verbose=2 "$app" 2>&1 | grep '^Authority=Apple Development: ' > /dev/null; then
+    echo 'Use a local Apple Development signing identity.' >&2
+    exit 1
+fi
+
+if [[ $# == 1 ]]; then
+    out="$1"
     mkdir "$out"
 else
     out="$(mktemp -d /private/tmp/PrismSafariUpdater.XXXXXXXX)"

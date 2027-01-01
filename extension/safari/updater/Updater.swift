@@ -7,7 +7,6 @@ private let fm = FileManager.default
 private let identifier = "dev.prism.manager"
 private let extensionPath = "Contents/PlugIns/PrismSafari.appex"
 private let appPath = URL(fileURLWithPath: "/Applications/Prism.app", isDirectory: true)
-private let signingHelp = "Couldn’t sign the new copy. Check that your Apple Development certificate is valid in Xcode and that Keychain allows codesign to use it."
 private let verifyHelp = "The app signature check failed. The updater needs a complete, signed copy of Prism."
 
 // Use the development certificate that signed this running updater. A rebuilt
@@ -65,6 +64,8 @@ private extension URL {
 struct Snapshot: Equatable {
     let version: String
     let hasSafari: Bool
+    let hasSettings: Bool
+    let executableHash: Data
     let inode: UInt64
     let signature: Data
 
@@ -80,6 +81,13 @@ struct Snapshot: Equatable {
               let fileID = try fm.attributesOfItem(atPath: url.path)[.systemFileNumber] as? NSNumber else {
             throw UpdateProblem("This version of Prism doesn’t have the expected app and browser helper. Installation stopped.")
         }
+        // Older custom builds have no plist marker. Identify both native
+        // SafariServices commands, independent of the extension on disk.
+        let executable = try Data(contentsOf: url.plus("Contents/MacOS/prism"), options: .mappedIfSafe)
+        hasSettings = ["getStateOfSafariExtensionWithIdentifier:completionHandler:",
+                       "showPreferencesForExtensionWithIdentifier:completionHandler:",
+                       identifier + ".Safari"].allSatisfy { executable.range(of: Data($0.utf8)) != nil }
+        executableHash = Data(SHA256.hash(data: executable))
         self.version = version
         inode = fileID.uint64Value
         signature = Data(SHA256.hash(data: try Data(contentsOf: url.plus("Contents/_CodeSignature/CodeResources"))))
@@ -101,7 +109,9 @@ struct Plan {
     var latest: String { release.version }
     var hasSafari: Bool { original.hasSafari }
     var needsUpdate: Bool { current.compare(latest, options: .numeric) == .orderedAscending }
-    var needsRepair: Bool { current == latest && !hasSafari }
+    var hasSettings: Bool { original.hasSettings }
+    var canRebuild: Bool { current == latest }
+    var needsRepair: Bool { canRebuild && (!hasSafari || !hasSettings) }
 }
 
 struct Receipt {
@@ -129,48 +139,68 @@ struct Updater {
         return try updater.perform(plan, progress: progress)
     }
 
-    private func embed(_ app: URL, version: String) throws {
-        let base = try Snapshot(app)
-        try require(base.version == version && !app.plus("Contents/PlugIns").exists,
-                    "Prism’s version or plug-ins have changed. Installation stopped to protect your existing setup.")
-        try app.verifySignature()
-        for name in ["prism", "prism-native-host"] {
-            try tool("/usr/bin/lipo", [app.plus("Contents/MacOS/" + name).path, "-verify_arch", "arm64"],
-                     "The Prism release doesn’t include the required Apple silicon files.")
-        }
-        // The signed bundle seals the zip and both entitlements. Check them immediately before use.
-        try signing.verify(Bundle.main.bundleURL)
-        let plugins = app.plus("Contents/PlugIns")
-        let plug = app.plus(extensionPath)
-        try fm.createDirectory(at: plugins, withIntermediateDirectories: false)
-        try tool("/usr/bin/ditto", ["-x", "-k", resources.plus("PrismSafari.zip").path, plugins.path],
-                 "Couldn’t unpack the saved Safari extension.")
-        try signing.verify(plug)
-        let info = try app.info()
-        var ext = try plug.info()
-        for key in ["CFBundleShortVersionString", "CFBundleVersion", "LSMinimumSystemVersion"] {
-            guard let value = info[key] as? String, !value.isEmpty else {
-                throw UpdateProblem("This release uses unexpected macOS version information.")
-            }
-            ext[key] = value
-        }
-        let plist = try PropertyListSerialization.data(fromPropertyList: ext, format: .xml, options: 0)
-        try plist.write(to: plug.plus("Contents/Info.plist"), options: .atomic)
-        let manifestURL = plug.plus("Contents/Resources/manifest.json")
-        guard var manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any] else {
-            throw UpdateProblem("The saved extension manifest couldn’t be read.")
-        }
-        manifest["version"] = version
-        try JSONSerialization.data(withJSONObject: manifest, options: [.sortedKeys]).write(to: manifestURL, options: .atomic)
+    static let logURL = fm.homeDirectoryForCurrentUser.plus("Library/Logs/Prism Safari Updater/Build.log")
 
-        // Sign nested code before the containing bundle. Use the Mac’s own identity.
-        let sign = ["--force", "--sign", signing.selector, "--options", "runtime", "--timestamp=none"]
-        try tool("/usr/bin/codesign", sign + [app.plus("Contents/MacOS/prism-native-host").path], signingHelp)
-        try tool("/usr/bin/codesign", sign + ["--entitlements", resources.plus("Safari.entitlements").path, plug.path], signingHelp)
-        try tool("/usr/bin/codesign", sign + ["--entitlements", resources.plus("Prism.entitlements").path, app.path], signingHelp)
+    private func build(_ release: Release, in scratch: URL, progress: (Double, String) -> Void) throws {
+        try signing.verify(Bundle.main.bundleURL)
+        try release.manifest.write(to: scratch.plus("latest.json"), options: .withoutOverwriting)
+        let cache = fm.homeDirectoryForCurrentUser.plus("Library/Caches/local.prism.SafariUpdater")
+        try fm.createDirectory(at: Self.logURL.deletingLastPathComponent(), withIntermediateDirectories: true,
+                               attributes: [.posixPermissions: 0o700])
+        try Data().write(to: Self.logURL, options: .atomic)
+        let log = try FileHandle(forWritingTo: Self.logURL)
+        defer { try? log.close() }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-I", "-S", "-B", "-u", resources.plus("rebuild.py").path,
+                             release.version, signing.selector, cache.path]
+        process.currentDirectoryURL = scratch
+        process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(),
+                               "LC_ALL": "en_US.UTF-8", "TMPDIR": NSTemporaryDirectory(),
+                               "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+                               "GIT_TERMINAL_PROMPT": "0"]
+        let pipe = Pipe()
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = pipe
+        process.standardError = log
+        try process.run()
+        var pending = Data()
+        var stage = 0
+        while true {
+            let bytes = pipe.fileHandleForReading.availableData
+            if bytes.isEmpty { break }
+            pending.append(bytes)
+            while let newline = pending.firstIndex(of: 10) {
+                let line = String(decoding: pending[..<newline], as: UTF8.self)
+                pending.removeSubrange(...newline)
+                let parts = line.split(separator: " ", maxSplits: 1)
+                if parts.count == 2, let value = Int(parts[0]), (1...83).contains(value) {
+                    stage = value
+                    progress(Double(value) / 100, String(parts[1]))
+                }
+            }
+        }
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            let reason: String
+            switch stage {
+            case 0: reason = "Check Xcode and make sure at least 8 GB of disk space is free."
+            case 5: reason = "Couldn’t verify the official source. Check your connection and GitHub CLI."
+            case 12: reason = "This release conflicts with the Safari changes. The updater may need a newer patch."
+            case 17, 22: reason = "Couldn’t prepare the build tools or dependencies. Check your connection and disk space."
+            case 78: reason = "Couldn’t build or sign the extension. Check Xcode and your Apple Development certificate."
+            default: reason = "The source build or Safari tests failed."
+            }
+            throw UpdateProblem(reason + " Prism is unchanged. Choose Show Log for details.")
+        }
     }
 
     private func validate(_ app: URL, version: String) throws {
+        for name in ["prism", "prism-native-host", "PrismSafariExtension"] {
+            let bundle = name == "PrismSafariExtension" ? app.plus(extensionPath) : app
+            try tool("/usr/bin/lipo", [bundle.plus("Contents/MacOS/" + name).path, "-verify_arch", "arm64"],
+                     "This build is missing a required Apple silicon executable.")
+        }
         try signing.verify(app)
         try signing.verify(app.plus("Contents/MacOS/prism-native-host"))
         let plug = app.plus(extensionPath)
@@ -180,11 +210,11 @@ struct Updater {
         let descriptor = ext["NSExtension"] as? [String: Any]
         let manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: plug.plus("Contents/Resources/manifest.json"))) as? [String: Any]
         let info = try app.info()
-        try require(state.version == version && state.hasSafari &&
+        try require(state.version == version && state.hasSafari && state.hasSettings &&
                     descriptor?["NSExtensionPointIdentifier"] as? String == "com.apple.Safari.web-extension" &&
                     ext["CFBundleVersion"] as? String == info["CFBundleVersion"] as? String &&
                     manifest?["version"] as? String == version,
-                    "The embedded Safari extension didn’t pass its final checks.")
+                    "The Safari extension or settings panel didn’t pass its final checks.")
     }
 
     private func backup(_ version: String) throws -> URL {
@@ -240,7 +270,7 @@ struct Updater {
     }
 
     private func perform(_ plan: Plan, progress: (Double, String) -> Void) throws -> Receipt {
-        try require(plan.needsUpdate || plan.needsRepair, "Prism is already up to date.")
+        try require(plan.needsUpdate || plan.canRebuild, "This updater won’t downgrade Prism.")
         try fm.createDirectory(at: storage, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let lock = Darwin.open(storage.plus("update.lock").path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
         try require(lock >= 0, "Couldn’t open the updater’s local working folder.")
@@ -251,42 +281,25 @@ struct Updater {
         try fm.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         var keep = false
         defer { if !keep { try? fm.removeItem(at: scratch) } }
-        let archive = scratch.plus("Prism.app.tar.gz")
-        let prepared = scratch.plus("Prism.app")
-        progress(0.1, "Downloading Prism \(plan.latest)…")
-        try plan.release.fetchArchive(to: archive)
-        progress(0.36, "Checking Prism’s publisher signature…")
-        try plan.release.verify(archive)
-        let extractionError = "Prism’s update package has an unexpected layout."
-        let list = try tool("/usr/bin/tar", ["-tzf", archive.path], extractionError)
-        try require(list.split(separator: "\n").allSatisfy {
-            $0.hasPrefix("Prism.app/") && !$0.split(separator: "/").contains("..")
-        }, extractionError)
-        try tool("/usr/bin/tar", ["-xzf", archive.path, "--no-same-owner", "-C", scratch.path], extractionError)
-        guard let entries = fm.enumerator(at: prepared, includingPropertiesForKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey]) else {
-            throw UpdateProblem(extractionError)
-        }
-        for case let path as URL in entries {
-            let keys = try path.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey])
-            try require(keys.isSymbolicLink != true && (keys.isRegularFile == true || keys.isDirectory == true), extractionError)
-        }
-        progress(0.50, "Embedding and signing Prism for Safari…")
-        try embed(prepared, version: plan.latest)
-        progress(0.65, "Checking the app and extension…")
+        let prepared = scratch.plus("signed/Prism.app")
+        try build(plan.release, in: scratch, progress: progress)
+        progress(0.87, "Checking the app, Safari extension and settings panel…")
         try validate(prepared, version: plan.latest)
+        let verified = try Snapshot(prepared)
         try stillCurrent(plan)
-        progress(0.75, "Saving a backup of Prism \(plan.current)…")
+        progress(0.90, "Saving a backup of Prism \(plan.current)…")
         let saved = try backup(plan.current)
-        progress(0.85, "Waiting for Prism to quit…")
+        progress(0.93, "Waiting for Prism to quit…")
         let wasRunning = try quitPrism()
         do {
             try stillCurrent(plan)
             try require(NSRunningApplication.runningApplications(withBundleIdentifier: identifier).isEmpty,
                         "Prism reopened during the update. Quit it and try again.")
-            progress(0.91, "Replacing Prism and checking the installation…")
+            progress(0.95, "Replacing Prism and checking the installation…")
             try exchange(with: prepared)
             do {
                 try validate(target, version: plan.latest)
+                try require(try Snapshot(target) == verified, "The installed app differs from the verified build.")
             } catch {
                 do { try exchange(with: prepared) } catch {
                     keep = true

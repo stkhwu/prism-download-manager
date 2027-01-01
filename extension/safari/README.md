@@ -35,7 +35,7 @@ extension/safari/test.sh "$out/Prism.app"
 
 ### Optional updater for Apple silicon
 
-The [Prism Safari Updater](updater/README.md) checks for the latest signed Prism release and embeds your locally built extension in a copy of that release. It can also restore an extension removed by a stock update. Stock releases lack the custom settings panel. Use the full source build above to keep the panel.
+The [Prism Safari Updater](updater/README.md) verifies the latest stable release and builds Prism from source with both the Safari extension and the settings panel. Use **Update** in the helper to upgrade, or **Restore Safari** to repair either feature on the current release. A conflicting release stops before installation.
 
 ## Install and try it
 
@@ -44,7 +44,7 @@ The [Prism Safari Updater](updater/README.md) checks for the latest signed Prism
 3. Right-click a download link and choose **Download with Prism**, or open the toolbar button to paste a direct file address.
 4. To try automatic capture, enable **Capture file links** in the popup and reload a permitted page. Click a ZIP link and check that only Prism offers to download it. Hold Option to leave a click in Safari. Turn off capture to return to manual handoff.
 
-A stock application update replaces the entire bundle. To keep both the Safari row and the extension, build from an updated checkout containing the Safari changes using `build-app.sh`. To restore just the extension, run `build.sh` on the new stock app. To go back to stock, disable the extension, quit Prism and restore the original app.
+A stock application update replaces the entire bundle. To keep both the Safari row and the extension, use the [source updater](updater/README.md) or run `build-app.sh` from an updated checkout containing the Safari changes. To restore just the extension, run `build.sh` on the new stock app. To go back to stock, disable the extension, quit Prism and restore the original app.
 
 This is a local development build. The release workflow, disk images and updater signatures are unchanged. Public distribution would require integrating the extension before signing and notarizing the app and creating update archives. See [Apple’s distribution guide](https://developer.apple.com/documentation/safariservices/distributing-your-safari-web-extension).
 

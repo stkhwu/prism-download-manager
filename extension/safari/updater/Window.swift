@@ -1,6 +1,17 @@
 import AppKit
 import SwiftUI
 
+private extension Plan {
+    var safariStatus: String {
+        switch (hasSafari, hasSettings) {
+        case (true, true): return "Safari extension and settings included"
+        case (true, false): return "Safari settings missing"
+        case (false, true): return "Safari extension missing"
+        case (false, false): return "Safari extension and settings missing"
+        }
+    }
+}
+
 @main
 struct PrismSafariUpdaterApp: App {
     @NSApplicationDelegateAdaptor(UpdateSession.self) private var session
@@ -61,9 +72,9 @@ private final class UpdateSession: NSObject, NSApplicationDelegate, ObservableOb
     }
 
     func install() {
-        guard case let .ready(plan) = phase, plan.needsUpdate || plan.needsRepair else { return }
-        let title = plan.needsRepair ? "Restoring Safari support" : "Updating to Prism \(plan.latest)"
-        phase = .installing(title, 0, "Preparing Prism…")
+        guard case let .ready(plan) = phase, plan.needsUpdate || plan.canRebuild else { return }
+        let title = plan.needsRepair ? "Restoring Safari support" : "Building Prism \(plan.latest)"
+        phase = .installing(title, 0, "Preparing the source build…")
         // macOS 14 predates SwiftUI’s windowDismissBehavior.
         let window = NSApp.mainWindow
         if #unavailable(macOS 15) { window?.styleMask.remove(.closable) }
@@ -126,7 +137,7 @@ private struct UpdatePanel: View {
                 .padding(.vertical, 16)
             }
         }
-        .frame(width: 488)
+        .frame(width: 520)
         .tint(accent)
     }
 
@@ -138,39 +149,53 @@ private struct UpdatePanel: View {
         Text(text).foregroundStyle(.secondary).lineSpacing(2)
     }
 
+    @ViewBuilder private func offer(_ plan: Plan) -> some View {
+        if plan.needsUpdate {
+            heading("Prism \(plan.latest) is available")
+        } else if plan.needsRepair {
+            heading("Restore Safari support")
+        } else {
+            heading("Prism is up to date")
+        }
+        Label("Prism \(plan.current) · \(plan.safariStatus)", systemImage: "safari")
+            .font(.subheadline.weight(.medium))
+
+        if plan.needsUpdate || plan.canRebuild {
+            if plan.needsUpdate || plan.needsRepair {
+                Text("Build Prism \(plan.latest) from official source with Prism for Safari and the Safari row in Settings → Browser integration.")
+                    .lineSpacing(2)
+            } else {
+                Text("Both Safari features are installed. Use Update here when a new version is available. Prism’s own Restart & update replaces the custom build.")
+                    .lineSpacing(2)
+            }
+            note(plan.needsUpdate || plan.needsRepair
+                 ? "Finish downloads first. The build takes a few minutes. Once it passes checks, the updater backs up Prism and restarts it."
+                 : "Rebuild is optional. It rebuilds this version from source, saves a backup and restarts Prism. Finish downloads first.")
+            Label("macOS may ask for approval.", systemImage: "lock")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        } else {
+            note("This Mac has a newer version than the latest release. A matching release is needed to rebuild Prism.")
+        }
+    }
+
     @ViewBuilder private var details: some View {
         switch session.phase {
         case .checking:
             heading("Checking for updates…")
             ProgressView().progressViewStyle(.linear).accessibilityLabel("Checking Prism releases")
         case let .ready(plan):
-            if plan.needsUpdate || plan.needsRepair {
-                heading(plan.needsUpdate ? "Prism \(plan.latest) is available" : "Restore Safari downloads")
-                Label(plan.needsRepair ? "Prism \(plan.current) is missing its extension"
-                      : "Installed version \(plan.current)", systemImage: "safari")
-                    .font(.subheadline.weight(.medium))
-                Text("The updater will back up Prism, then install the official Prism \(plan.latest) app with the Safari extension bundled in this updater.")
-                    .lineSpacing(2)
-                Label("The stock app removes the Safari controls in Prism settings. To keep them, cancel and rebuild Prism from source.", systemImage: "exclamationmark.triangle")
-                    .font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
-                note("Wait for downloads to finish first. Prism will quit and reopen.")
-            } else {
-                heading("Prism is up to date")
-                if plan.hasSafari {
-                    Label("Prism \(plan.current) includes your Safari extension.", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                } else {
-                    note("Prism \(plan.current) is newer than the available release. Safari support can be restored when a matching release is available.")
-                }
-            }
+            offer(plan)
         case let .installing(title, fraction, message):
             heading(title)
             ProgressView(value: fraction).progressViewStyle(.linear).accessibilityLabel("Update progress")
-            note(message)
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+                note(message)
+            }
         case let .finished(version, receipt):
             heading("Prism \(version) is ready")
-            Label("Safari extension embedded", systemImage: "checkmark.circle.fill")
+            Label("Safari extension and settings included", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.secondary)
             if !receipt.reopened { Text("Open Prism from Applications to finish.") }
             note("If the toolbar button is missing, enable Prism for Safari in Safari → Settings → Extensions.")
@@ -198,10 +223,17 @@ private struct UpdatePanel: View {
         case let .ready(plan) where plan.needsUpdate || plan.needsRepair:
             Spacer()
             close("Cancel").keyboardShortcut(.cancelAction)
-            Button(plan.needsRepair ? "Restore Safari" : "Update") { session.install() }
+            Button(plan.needsUpdate ? "Update" : "Restore Safari") { session.install() }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
+        case let .ready(plan) where plan.canRebuild:
+            Spacer()
+            Button("Rebuild") { session.install() }
+            close("Done").buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
         case .failed:
+            if FileManager.default.fileExists(atPath: Updater.logURL.path) {
+                Button("Show Log") { NSWorkspace.shared.activateFileViewerSelecting([Updater.logURL]) }
+            }
             Spacer()
             close("Close").keyboardShortcut(.cancelAction)
             Button("Check Again") { session.check() }
