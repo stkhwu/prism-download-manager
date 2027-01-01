@@ -4,6 +4,8 @@ src="$(cd "$(dirname "$0")" && pwd)"
 node --test "$src/tests/web.mjs"
 temp="$(mktemp -d)"
 trap 'rm -rf "$temp"' EXIT
+xcrun swiftc -swift-version 5 "$src/tests/WebTests.swift" -o "$temp/web"
+"$temp/web" "$src"
 xcrun swiftc -swift-version 5 "$src/native/Prism.swift" "$src/tests/BridgeTests.swift" -o "$temp/native"
 "$temp/native"
 if [[ $# == 1 ]]; then

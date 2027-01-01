@@ -3,16 +3,20 @@ import Foundation
 
 typealias Object = [String: Any]
 
+// The English text is the key; other languages are in *.lproj/Localizable.strings.
+func tr(_ text: String) -> String { NSLocalizedString(text, comment: "") }
+
 struct ResultMessage {
     let ok: Bool
     let message: String
-    var dictionary: Object { ["ok": ok, "message": message] }
+    var extra: Object = [:]
+    var dictionary: Object { extra.merging(["ok": ok, "message": message]) { _, own in own } }
     static func success(_ text: String) -> Self { Self(ok: true, message: text) }
     static func failure(_ text: String) -> Self { Self(ok: false, message: text) }
 }
 
 enum BridgeError: Error {
-    case missing, unavailable, invalidReply, timeout
+    case missing, unavailable, invalidReply, timeout, disabled
 }
 
 struct PrismHost {
@@ -56,19 +60,39 @@ struct PrismHost {
     // The installed helper performs Prism's challenge/response and authenticated
     // loopback request. No token, raw response or command line ever reaches JavaScript.
     static func exchange(_ message: Object) throws -> Object {
-        guard installed, let directory = dataDirectory else { throw BridgeError.missing }
         let id = UUID().uuidString
         var packet = message
         packet["id"] = id
         packet["noLaunch"] = true // Launch the GUI normally via Launch Services, outside this sandbox.
-        let bytes = try frame(packet)
+        let result = try run([], input: try frame(packet))
+        guard result.status == 0 else { throw BridgeError.unavailable }
+        return try decode(result.output, id: id)
+    }
+
+    // Prism's own command line (`list`, `pause`...). Callers check first that Prism is open:
+    // these commands would otherwise start it from inside this sandbox.
+    static func command(_ arguments: [String]) throws -> Object {
+        let result = try run(arguments + ["--json"], input: Data())
+        guard result.status == 0 else {
+            throw result.errors.contains("MCP & CLI") ? BridgeError.disabled : BridgeError.unavailable
+        }
+        guard let reply = try JSONSerialization.jsonObject(with: result.output) as? Object else {
+            throw BridgeError.invalidReply
+        }
+        return reply
+    }
+
+    private static func run(_ arguments: [String], input bytes: Data) throws
+        -> (status: Int32, output: Data, errors: String) {
+        guard installed, let directory = dataDirectory else { throw BridgeError.missing }
         let process = Process()
         process.executableURL = helper
+        process.arguments = arguments
         process.environment = ["PRISM_DATA_DIR": directory, "PATH": "/usr/bin:/bin"]
-        let input = Pipe(), output = Pipe()
+        let input = Pipe(), output = Pipe(), errors = Pipe()
         process.standardInput = input
         process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
+        process.standardError = arguments.isEmpty ? FileHandle.nullDevice : errors
         try process.run()
         let timeout = DispatchWorkItem { if process.isRunning { process.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + 23, execute: timeout)
@@ -88,23 +112,35 @@ struct PrismHost {
             answer.append(chunk)
         }
         process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw BridgeError.unavailable }
-        return try decode(answer, id: id)
+        // A command writes one short line of errors at most, so it fits in the pipe.
+        let complaint = arguments.isEmpty ? Data() : errors.fileHandleForReading.availableData
+        return (process.terminationStatus, answer, String(decoding: complaint, as: UTF8.self))
     }
 
     static func launch() throws {
         guard installed else { throw BridgeError.missing }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = false
+        config.hides = true
         config.addsToRecentItems = false
         config.allowsRunningApplicationSubstitution = false
         NSWorkspace.shared.openApplication(at: app, configuration: config, completionHandler: nil)
+    }
+
+    // Shows a finished file in the Finder, or opens it with its usual app.
+    static func show(_ file: URL, _ open: Bool) -> Bool {
+        guard FileManager.default.fileExists(atPath: file.path) else { return false }
+        if open { return NSWorkspace.shared.open(file) }
+        NSWorkspace.shared.activateFileViewerSelecting([file])
+        return true
     }
 }
 
 struct SafariBridge {
     var request: (Object) throws -> Object = PrismHost.exchange
+    var command: ([String]) throws -> Object = PrismHost.command
     var launch: () throws -> Void = PrismHost.launch
+    var show: (URL, Bool) -> Bool = PrismHost.show
     var now: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
 
     static func webURL(_ input: Any?) -> URL? {
@@ -151,26 +187,65 @@ struct SafariBridge {
         return patterns.contains { glob(ext, $0) }
     }
 
+    // What the popup needs of a download. Its address and folder stay out of the browser.
+    static let fields = ["id", "fileName", "status", "percent", "downloaded", "size", "speed", "etaSeconds", "error",
+                         "finishedAt"]
+    static func summary(_ download: Object) -> Object {
+        download.filter { fields.contains($0.key) && !($0.value is NSNull) }
+    }
+
+    // The list and its buttons. Files are found by id, never by a path from the browser.
+    func manage(_ action: String, _ id: Any?) throws -> ResultMessage {
+        let pong = try request(["type": "ping"])
+        guard pong["ok"] as? Bool == true else {
+            guard (pong["error"] as? Object)?["code"] as? String == "app_not_running" else { throw BridgeError.unavailable }
+            return ResultMessage(ok: false, message: tr("Prism is closed."), extra: ["state": "closed"])
+        }
+        if action == "list" {
+            guard let found = try command(["list", "--limit", "20"])["downloads"] as? [Object] else { throw BridgeError.invalidReply }
+            return ResultMessage(ok: true, message: "", extra: ["downloads": found.map(Self.summary)])
+        }
+        guard let id = id as? String, id.range(of: "^[A-Za-z0-9][A-Za-z0-9-]{0,63}$", options: .regularExpression) != nil
+        else { return .failure(tr("That download is no longer in the list.")) }
+        if ["pause", "resume", "remove"].contains(action) {
+            _ = try command([action, id])
+            return .success("")
+        }
+        guard let download = try command(["get", id])["download"] as? Object,
+              download["status"] as? String == "completed", let path = download["path"] as? String
+        else { return .failure(tr("The download hasn’t finished yet.")) }
+        return show(URL(fileURLWithPath: path), action == "openFile")
+            ? .success("") : .failure(tr("Couldn’t open the file. It may have been moved or deleted."))
+    }
+
     // This method blocks on pipes. The extension and app always invoke it off the UI thread.
     func handle(_ incoming: Object) -> ResultMessage {
         do {
             if incoming["action"] as? String == "status" {
                 let pong = try request(["type": "ping"])
-                guard pong["ok"] as? Bool == true else { return .failure("Open Prism to connect.") }
+                guard pong["ok"] as? Bool == true else { return .failure(tr("Open Prism to connect.")) }
                 let version = (pong["app"] as? Object)?["version"] as? String ?? ""
-                return .success("Prism \(version) connected")
+                return .success(String(format: tr("Prism %@ connected"), version))
+            }
+            if incoming["action"] as? String == "launch" {
+                try launch()
+                return .success("")
+            }
+            if let action = incoming["action"] as? String,
+               ["list", "pause", "resume", "remove", "reveal", "openFile"].contains(action) {
+                return try manage(action, incoming["id"])
             }
             guard incoming["action"] as? String == "download",
                   let source = incoming["source"] as? String,
                   ["popup", "contextMenu", "capture"].contains(source),
                   let url = Self.webURL(incoming["url"]) else {
-                return .failure("Choose a direct HTTP or HTTPS link without a username or password.")
+                return .failure(tr("Choose a direct HTTP or HTTPS link without a username or password."))
             }
             let capture = source == "capture"
             let page = Self.webURL(incoming["pageUrl"])
             if capture && (!(incoming["deadline"] is NSNumber) ||
                 incoming["incognito"] as? Bool != false || page == nil) {
-                return .failure("This link stays in Safari.")
+                return .failure(tr("This link stays in Safari."))
             }
             let deadline = min(now() + 20000, (incoming["deadline"] as? NSNumber)?.int64Value ?? (now() + 20000))
             guard deadline > now() else { throw BridgeError.timeout }
@@ -190,7 +265,7 @@ struct SafariBridge {
                 guard let page,
                       let settings = response["settings"] as? Object,
                       Self.permitsCapture(settings, target: url, page: page)
-                else { return .failure("This link stays in Safari.") }
+                else { return .failure(tr("This link stays in Safari.")) }
             }
             guard now() + 200 < deadline else { throw BridgeError.timeout }
             // Rebuild the request from an allowlist. No arbitrary commands, cookies,
@@ -202,15 +277,17 @@ struct SafariBridge {
             ]
             let reply = try request(payload)
             if reply["ok"] as? Bool == true && reply["accepted"] as? Bool == true {
-                return .success("Sent to Prism")
+                return .success(tr("Sent to Prism"))
             }
-            return .failure("Prism declined this link. Try downloading it in Safari.")
+            return .failure(tr("Prism declined this link. Use the one of the download button, or download it in Safari."))
         } catch BridgeError.missing {
-            return .failure("The Prism helper is missing. Reinstall Prism with Safari support.")
+            return .failure(tr("The Prism helper is missing. Reinstall Prism with Safari support."))
+        } catch BridgeError.disabled {
+            return ResultMessage(ok: false, message: tr("In Prism, open Settings, MCP & CLI, and turn on \"Let AI agents and scripts use Prism\"."), extra: ["state": "disabled"])
         } catch BridgeError.timeout {
-            return .failure("The request expired. Try again.")
+            return .failure(tr("The request expired. Try again."))
         } catch {
-            return .failure("Couldn’t reach Prism. Open Prism and try again.")
+            return .failure(tr("Couldn’t reach Prism. Open Prism and try again."))
         }
     }
 }
