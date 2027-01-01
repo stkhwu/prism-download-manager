@@ -33,6 +33,10 @@ APPLE_SIGNING_IDENTITY="Apple Development" extension/safari/build.sh /Applicatio
 extension/safari/test.sh "$out/Prism.app"
 ```
 
+### Optional updater for Apple silicon
+
+The [Prism Safari Updater](updater/README.md) checks for the latest signed Prism release and embeds your locally built extension in a copy of that release. It can also restore an extension removed by a stock update. Stock releases lack the custom settings panel. Use the full source build above to keep the panel.
+
 ## Install and try it
 
 1. Quit Prism. Keep a backup of the original application, then move the new Prism.app to `/Applications/Prism.app`. Launch Prism once. The extension sandbox may prevent the helper from running in a user Applications folder or a temporary build directory.
